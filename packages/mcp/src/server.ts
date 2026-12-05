@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
+import { startHttp } from "./http";
 import { answerLine, type ServerInfo } from "./protocol";
 import { askHere, runSetup, thisMachine } from "./setup";
 import { INSTRUCTIONS, appUrl, guideFor, toolsOf } from "./tools";
@@ -28,20 +29,45 @@ Name tools to set up only those (claude-code, codex, claude-desktop, cursor, vsc
 and add --yes to be asked nothing. Without a command it is the server itself, which an
 MCP client starts and talks to over stdin and stdout: npx -y m3e-canvas
 
+A script can reach the same tools over HTTP instead of stdin and stdout:
+
+  npx -y m3e-canvas --http           serve on 127.0.0.1:3900
+  npx -y m3e-canvas --http=4000      on another port
+
 Options
   --version   print the version
   --help      print this
 
 Environment
-  M3E_CANVAS_URL   the address of the app the links should open, for a copy
-                   of the app hosted elsewhere (default: the address above)
+  M3E_CANVAS_URL     the address of the app the links should open, for a copy
+                     of the app hosted elsewhere (default: the address above)
+  M3E_CANVAS_TOKEN   with --http, a bearer token GET /tools and POST /tools/:name
+                     and /rpc require (Authorization: Bearer <token>); unset, the
+                     port takes anything that can reach it, which is only this
+                     computer, never the network
 `;
 
 const flag = process.argv[2];
+const http = /^--http(?:=(\d+))?$/.exec(flag ?? "");
 if (flag === "--version" || flag === "-v") {
   process.stdout.write(`${VERSION}\n`);
 } else if (flag === "--help" || flag === "-h" || flag === "help") {
   process.stdout.write(HELP);
+} else if (http) {
+  let base: string;
+  try {
+    base = appUrl(process.env.M3E_CANVAS_URL);
+  } catch (error) {
+    process.stderr.write(`m3e-canvas: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
+  const server: ServerInfo = {
+    name: "m3e-canvas",
+    version: VERSION,
+    instructions: INSTRUCTIONS,
+    tools: toolsOf({ guide: guideFor(GUIDE), base, cwd: process.cwd(), home: homedir(), windows: process.platform === "win32" }),
+  };
+  startHttp(server, { port: http[1] ? Number(http[1]) : 3900, token: process.env.M3E_CANVAS_TOKEN || undefined, say: (line) => process.stderr.write(`${line}\n`) });
 } else if (flag === "setup" || flag === "remove") {
   const asks = process.stdin.isTTY && process.stdout.isTTY;
   process.exitCode = await runSetup(flag, process.argv.slice(3), thisMachine(process.platform, homedir(), process.env), {

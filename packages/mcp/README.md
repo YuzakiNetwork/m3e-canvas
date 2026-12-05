@@ -84,6 +84,49 @@ The agent replies with a link. Open it.
 | `save_design_file` | Checks a design and saves it as a `.json` file, for a design too large for a link. Never writes over an existing file. |
 | `read_design` | Returns the design in a link or a saved file, so an existing design can be changed. |
 | `get_build_prompt` | Returns the prompt M3E Canvas writes for a design, from its link or its saved file, so the agent can build the app that was drawn. |
+| `patch_design` | Changes a few fields of a design — `groups[0].items[2].label`, say — and returns the link to the result, without the whole document going back and forth for one word changed. |
+| `export_design_csv` | Returns a design's parts as a CSV table (screen, order, kind, label, variant, note), for a spreadsheet or a reviewer who does not open the app. |
+
+### Changing a design in a few lines, not a whole document
+
+`patch_design` takes the same `link`, `path` or `design` the other tools do, plus `ops`: a list of small changes. Each one names a field the way `read_design` and `get_build_prompt` already print a path in their messages — a name, and `[index]` after it where it is a list entry:
+
+```json
+{
+  "link": "https://lnkiai.github.io/m3e-canvas/#docz=...",
+  "ops": [
+    { "path": "groups[0].items[2].label", "value": "Search recipes" },
+    { "path": "theme.contrast", "value": "high" },
+    { "path": "groups[1].items[0]", "remove": true }
+  ]
+}
+```
+
+It answers with the link to the changed design, exactly as `create_design_link` does, including what to fix if the result is not one the app can open.
+
+## REST API
+
+Everything above is also a local HTTP server, for a script that would rather open a socket than start a process and talk JSON-RPC over its stdin and stdout:
+
+```sh
+npx -y m3e-canvas@latest --http          # 127.0.0.1:3900
+npx -y m3e-canvas@latest --http=4000     # another port
+```
+
+It binds to `127.0.0.1` only — nothing on the network can reach it, only this computer. Set `M3E_CANVAS_TOKEN` in the environment to also require `Authorization: Bearer <token>` on every request, for a machine more than one person or process can reach.
+
+| Route | What it does |
+|---|---|
+| `GET /tools` | Lists the tools, each with its `inputSchema`. |
+| `POST /tools/<name>` | Calls that tool with the request body as its arguments (a plain JSON object, not JSON-RPC). Answers `200` with `{ "text": ... }`, or `400` with `{ "text": ..., "isError": true }` when the tool itself reports a problem. |
+| `POST /rpc` | The same JSON-RPC 2.0 the stdio server speaks (`tools/list`, `tools/call`, …), for a client already written against it. |
+
+```sh
+curl -s localhost:3900/tools/patch_design -d '{
+  "link": "https://lnkiai.github.io/m3e-canvas/#docz=...",
+  "ops": [{ "path": "title", "value": "Weeknight Recipes" }]
+}'
+```
 
 To change a design you already have, press **Copy link** in the app's **Ask an AI** dialog and give the link to the agent.
 

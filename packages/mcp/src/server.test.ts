@@ -74,7 +74,7 @@ describe("the protocol", () => {
 
   it("lists every tool with a schema a client can show", async () => {
     const reply = (await ask("tools/list")) as { result: { tools: { name: string; inputSchema: { type: string }; annotations: { readOnlyHint: boolean } }[] } };
-    expect(reply.result.tools.map((t) => t.name)).toEqual(["get_guide", "create_design_link", "save_design_file", "read_design", "get_build_prompt"]);
+    expect(reply.result.tools.map((t) => t.name)).toEqual(["get_guide", "create_design_link", "save_design_file", "read_design", "get_build_prompt", "patch_design", "export_design_csv"]);
     for (const tool of reply.result.tools) {
       expect(tool.inputSchema.type).toBe("object");
       /* only the one that writes a file is not marked as merely reading, nor as giving the same result twice */

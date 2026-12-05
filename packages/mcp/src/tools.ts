@@ -7,6 +7,8 @@ import { buildPrompt, effectivePrompt } from "../../../lib/prompt";
 import { DOC_PARAM, DOCZ_PARAM, shareable } from "../../../lib/share";
 import type { Doc } from "../../../lib/tokens";
 import { estimatedWidths } from "../../../lib/widths";
+import { outlineCsv } from "./outline";
+import { applyPatch, type PatchOp } from "./patch";
 import type { Tool, ToolResult } from "./protocol";
 
 /* The tools. They do what an agent following public/agent.md used to do by hand: read the
@@ -396,6 +398,83 @@ export function toolsOf(env: {
           BUILD_ONLY,
         ].join(" ");
         return { text: [lead, "", prompt].join("\n") };
+      },
+    },
+    {
+      name: "patch_design",
+      title: "Change one or a few fields of a design",
+      description:
+        'Changes a small number of fields of a design and returns the link that opens the result, without the design being read out and sent back whole for a word or two changed. Pass exactly one of `link`, `path` or `design` for the design to start from, and `ops`: a list of { "path": "groups[0].items[2].label", "value": "Search" }, each path written as get_build_prompt and read_design print one, a name and, where it is a list, [index] after it. { "path": ..., "remove": true } deletes that field, or, for an index, that one entry (the rest move up to fill its place). Operations run in order, each against the result of the one before it. An index past a list\'s own length fails, except exactly at its length, which appends. Nothing is written anywhere by this tool, and nothing changes in the person\'s projects until they open the link it returns.',
+      inputSchema: {
+        type: "object",
+        properties: {
+          link: { type: "string", description: 'A M3E Canvas link, from "Copy link" in the app, or just the part after #.' },
+          path: { type: "string", description: "A saved project .json file: the one the app saves, or the one save_design_file wrote. Absolute, starting with ~ for the home folder, or against the current working folder." },
+          design: designSchema.properties.design,
+          ops: {
+            type: "array",
+            description: "The changes to make, in order.",
+            items: {
+              type: "object",
+              properties: {
+                path: { type: "string", description: "Where in the document, e.g. groups[0].items[2].label." },
+                value: { description: "The new value there. Left out, `remove` must be true." },
+                remove: { type: "boolean", description: "True to delete that field, or that list entry, instead of setting it." },
+              },
+              required: ["path"],
+            },
+          },
+        },
+        required: ["ops"],
+      },
+      readOnly: true,
+      run: (args): ToolResult => {
+        const found = designAt(env, args, ["link", "path", "design"]);
+        if ("problem" in found) return { text: `No change was made. ${found.problem}`, isError: true };
+        if (!Array.isArray(args.ops) || args.ops.length === 0) return { text: "No change was made. Pass `ops`: a non-empty list of { path, value } or { path, remove: true }.", isError: true };
+        const ops: PatchOp[] = [];
+        for (const [i, raw] of args.ops.entries()) {
+          if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { text: `No change was made. ops[${i}] must be an object.`, isError: true };
+          const op = raw as Record<string, unknown>;
+          if (typeof op.path !== "string" || !op.path.trim()) return { text: `No change was made. ops[${i}].path must be text.`, isError: true };
+          if (op.remove === true) ops.push({ path: op.path, remove: true });
+          else if ("value" in op) ops.push({ path: op.path, value: op.value });
+          else return { text: `No change was made. ops[${i}] needs \`value\`, or \`remove: true\`.`, isError: true };
+        }
+        const patched = applyPatch(found.doc, ops);
+        if ("problem" in patched) return { text: `No change was made: ${patched.problem}`, isError: true };
+        const { errors, text } = report(patched.value);
+        if (errors.length) return { text: `No link was made. ${text}`, isError: true };
+        const doc = patched.value as Doc;
+        const bytes = Buffer.byteLength(carried(doc));
+        if (bytes > DESIGN_BYTES_MAX) {
+          return { text: `No link was made: the changed document is ${Math.round(bytes / 1000)} KB, too large for a link. Call save_design_file with \`design\` set to this document instead:\n\n${JSON.stringify(doc)}`, isError: true };
+        }
+        const link = linkOf(doc, env.base);
+        const lines = [link, "", "Give the person this link as it is. Opening it adds the changed design to their projects in M3E Canvas, as a new project alongside whatever it started from."];
+        if (link.length > LINK_CHARS_COMFORTABLE) lines.push(`The link is ${link.length} characters long. If it could be cut on its way to the person, call save_design_file with this link as its \`link\` argument and give them the file instead.`);
+        if (text) lines.push("", text);
+        return { text: lines.join("\n") };
+      },
+    },
+    {
+      name: "export_design_csv",
+      title: "Export a design as a spreadsheet table",
+      description:
+        "Returns a design's parts as CSV text: one row per part, screen by screen, top to bottom, with its kind, label, variant and note. For handing a design to a spreadsheet, a tracker, or someone reviewing it who does not open M3E Canvas. For building the app the design describes, use get_build_prompt instead: this table leaves out sizes, colors, and how the parts behave. Pass exactly one of `link`, `path` or `design`.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          link: { type: "string", description: 'A M3E Canvas link, from "Copy link" in the app, or just the part after #.' },
+          path: { type: "string", description: "A saved project .json file: the one the app saves, or the one save_design_file wrote. Absolute, starting with ~ for the home folder, or against the current working folder." },
+          design: designSchema.properties.design,
+        },
+      },
+      readOnly: true,
+      run: (args): ToolResult => {
+        const found = designAt(env, args);
+        if ("problem" in found) return { text: `No table was made. ${found.problem}`, isError: true };
+        return { text: outlineCsv(found.doc) };
       },
     },
     /* Names of 1.0: no longer offered, but a client that still calls them is answered.
